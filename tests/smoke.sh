@@ -672,7 +672,7 @@ assert_contains "it names the link it could not remove" "$WORK/both" 'Failed to 
 # version, and the cases below pin it doing so. Stating the removal policy
 # without that scope would read as a rule the suite itself contradicts.
 echo "[removed flags are rejected]"
-for gone in --symlink --symlink-force; do
+for gone in --symlink --symlink-force --codex-repo --kiro-repo; do
   reset_dest
   run "$WORK/o" "$WORK/e" "$gone"
   assert_status "$gone aborts with non-zero status" nonzero $?
@@ -680,6 +680,37 @@ for gone in --symlink --symlink-force; do
   assert_contains "$gone is reported as an unknown option" "$WORK/both" "Unknown option: $gone"
   assert_true "$gone installed nothing" test ! -e "$DEST/alpha"
 done
+
+# The agent flag and --global are independent: every agent defaults to the
+# current directory, and --global moves it to that agent's user-level path.
+# SKILLS_INSTALL_PATH and CLAUDE_CONFIG_DIR are cleared so the flags alone
+# decide, and HOME points at a throwaway so --global writes nowhere real.
+echo "[an agent flag and --global select the destination together]"
+SCOPE="$WORK/scope"
+# scope_case <label> <expected-dir> <args...>
+scope_case() {
+  local label=$1 expect=$2
+  shift 2
+  rm -rf "$SCOPE" && mkdir -p "$SCOPE/proj" "$SCOPE/home"
+  (cd "$SCOPE/proj" && env -u SKILLS_INSTALL_PATH -u CLAUDE_CONFIG_DIR HOME="$SCOPE/home" \
+    "$ADD_SKILL" "$SRC" "$@" </dev/null >"$WORK/o" 2>"$WORK/e")
+  assert_status "$label exits 0" zero $?
+  assert_link_to "$label installs to $expect" "$SCOPE/$expect/alpha" "$SRC/skills/alpha"
+}
+scope_case "no flag" proj/.claude/skills
+scope_case "--global" home/.claude/skills --global
+scope_case "--codex" proj/.agents/skills --codex
+scope_case "--codex --global" home/.agents/skills --codex --global
+scope_case "--global --codex" home/.agents/skills --global --codex
+scope_case "--kiro" proj/.kiro/skills --kiro
+scope_case "--kiro --global" home/.kiro/skills --kiro --global
+
+rm -rf "$SCOPE" && mkdir -p "$SCOPE/proj" "$SCOPE/home"
+(cd "$SCOPE/proj" && env -u SKILLS_INSTALL_PATH -u CLAUDE_CONFIG_DIR HOME="$SCOPE/home" \
+  "$ADD_SKILL" "$SRC" --codex --kiro </dev/null >"$WORK/o" 2>"$WORK/e")
+assert_status "--codex with --kiro aborts" nonzero $?
+assert_contains "and says they cannot be combined" "$WORK/e" 'cannot be combined'
+assert_true "and installs nowhere" test -z "$(find "$SCOPE" -name alpha)"
 
 # Usage printed because a run failed is part of the failure, so it goes where the
 # error went. `--help`, which asks for the same text, keeps it on stdout.

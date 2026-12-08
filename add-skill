@@ -12,7 +12,7 @@
 
 set -e
 
-VERSION="0.7.0"
+VERSION="0.8.0"
 
 # Colors for output, gated per stream. One shared gate cannot serve both: with
 # stdout on a terminal and stderr redirected to a file, a gate on [ -t 1 ] lets
@@ -56,25 +56,28 @@ expand_tilde() {
   esac
 }
 
-DEFAULT_INSTALL_PATH="$PWD/.claude/skills"
+# The destination is the product of two independent choices: which agent
+# (--codex, --kiro, or Claude Code when neither is given) and which scope
+# (the current directory, or the user's home with --global). Every agent
+# defaults to the current directory, so --global means the same thing whichever
+# agent it is combined with.
+#
 # Claude Code honors CLAUDE_CONFIG_DIR to relocate the user-level config
 # directory (default ~/.claude). Global skills live under its skills/ subdir,
 # so --global must follow the same override rather than assuming ~/.claude.
 CLAUDE_CONFIG_DIR="$(expand_tilde "${CLAUDE_CONFIG_DIR:-$HOME/.claude}")"
-GLOBAL_INSTALL_PATH="$CLAUDE_CONFIG_DIR/skills"
+CLAUDE_HERE_PATH="$PWD/.claude/skills"
+CLAUDE_GLOBAL_PATH="$CLAUDE_CONFIG_DIR/skills"
 # Codex discovers skills under .agents/skills at both user and repository scope;
 # ~/.codex holds only config.toml, not skills.
 # See https://learn.chatgpt.com/docs/build-skills
-CODEX_INSTALL_PATH="$HOME/.agents/skills"
-CODEX_REPO_INSTALL_PATH="$PWD/.agents/skills"
-KIRO_INSTALL_PATH="$HOME/.kiro/skills"
-KIRO_REPO_INSTALL_PATH="$PWD/.kiro/skills"
-INSTALL_PATH="$DEFAULT_INSTALL_PATH"
+CODEX_HERE_PATH="$PWD/.agents/skills"
+CODEX_GLOBAL_PATH="$HOME/.agents/skills"
+KIRO_HERE_PATH="$PWD/.kiro/skills"
+KIRO_GLOBAL_PATH="$HOME/.kiro/skills"
+INSTALL_PATH="$CLAUDE_HERE_PATH"
+AGENT=claude
 USE_GLOBAL_PATH=false
-USE_CODEX_PATH=false
-USE_CODEX_REPO_PATH=false
-USE_KIRO_PATH=false
-USE_KIRO_REPO_PATH=false
 USE_FORCE=false
 # Set by install_skill when --force actually removed a real entry, so the
 # closing summary reports what happened rather than what was passed.
@@ -242,14 +245,18 @@ Options:
   --all               Install all skills (default)
   --skill <name>      Install specific skill(s) (can be used multiple times)
   --force             Allow replacing a real file or directory at the destination
-  --global            Install to Claude Code global skills path (~/.claude/skills, or $CLAUDE_CONFIG_DIR/skills if set)
-  --codex             Install to Codex global skills path (~/.agents/skills)
-  --codex-repo        Install to Codex repository-level path (./.agents/skills)
-  --kiro              Install to Kiro global skills path (~/.kiro/skills)
-  --kiro-repo         Install to Kiro repository-level path (./.kiro/skills)
+  --codex             Install for Codex instead of Claude Code
+  --kiro              Install for Kiro instead of Claude Code
+  --global            Install to the agent's user-level path instead of the current directory
+
+Destinations (an agent flag and --global combine):
+                  (current directory)   --global
+  Claude Code     ./.claude/skills      ~/.claude/skills ($CLAUDE_CONFIG_DIR/skills if set)
+  --codex         ./.agents/skills      ~/.agents/skills
+  --kiro          ./.kiro/skills        ~/.kiro/skills
 
 Environment Variables:
-  SKILLS_INSTALL_PATH  Custom installation path (default: $PWD/.claude/skills, ~/.claude/skills with --global, ~/.agents/skills with --codex, ./.agents/skills with --codex-repo, ~/.kiro/skills with --kiro, or ./.kiro/skills with --kiro-repo)
+  SKILLS_INSTALL_PATH  Custom installation path; overrides the destination the flags select
   CLAUDE_CONFIG_DIR    Claude Code user config directory (default: ~/.claude); --global installs to its skills/ subdirectory
   NO_COLOR             Set to any non-empty value to disable colored output (no-color.org)
 
@@ -290,17 +297,17 @@ Examples:
   # Install for Claude Code (global)
   add-skill ~/my-skills-repo --global --all
 
-  # Install for Codex (global)
+  # Install for Codex (current directory)
   add-skill ~/my-skills-repo --codex --all
 
-  # Install for Codex (repository-level)
-  add-skill ~/my-skills-repo --codex-repo --all
+  # Install for Codex (global)
+  add-skill ~/my-skills-repo --codex --global --all
 
-  # Install for Kiro (global)
+  # Install for Kiro (current directory)
   add-skill ~/my-skills-repo --kiro --all
 
-  # Install for Kiro (repository-level)
-  add-skill ~/my-skills-repo --kiro-repo --all
+  # Install for Kiro (global)
+  add-skill ~/my-skills-repo --kiro --global --all
 
 
   Skills are installed as symlinks to the source repository, so an edit there
@@ -311,14 +318,10 @@ Examples:
   reason on stderr and stops. Warnings and errors go to stderr at every
   verbosity level, so redirecting stdout away keeps them.
 
-  Codex skill locations (in search order; same-name skills are not merged,
-  so both can appear in the skill selector):
-    --codex-repo: ./.agents/skills (repository-level, searched first)
-    --codex:      ~/.agents/skills (user-level, searched later)
-
-  Kiro skill locations (in order of precedence):
-    --kiro-repo:  ./.kiro/skills  (repository-level, highest precedence)
-    --kiro:       ~/.kiro/skills  (user-level, lower precedence)
+  Codex searches the repository-level path before the user-level one, but
+  same-name skills are not merged, so both can appear in the skill selector.
+  For Kiro, a repository-level skill overrides a user-level one of the same
+  name.
 
 EOF
 }
@@ -716,20 +719,14 @@ while [[ $# -gt 0 ]]; do
     USE_GLOBAL_PATH=true
     shift
     ;;
-  --codex)
-    USE_CODEX_PATH=true
-    shift
-    ;;
-  --codex-repo)
-    USE_CODEX_REPO_PATH=true
-    shift
-    ;;
-  --kiro)
-    USE_KIRO_PATH=true
-    shift
-    ;;
-  --kiro-repo)
-    USE_KIRO_REPO_PATH=true
+  --codex | --kiro)
+    # One run installs for one agent. Letting the later flag win would install
+    # somewhere the caller also asked not to, with nothing said about it.
+    if [ "$AGENT" != claude ] && [ "$AGENT" != "${1#--}" ]; then
+      print_error "--codex and --kiro cannot be combined; run once per agent"
+      exit 1
+    fi
+    AGENT="${1#--}"
     shift
     ;;
   --skill)
@@ -810,19 +807,15 @@ if [ "$DO_LIST" = true ]; then
 fi
 
 # Resolve installation path after parsing flags/environment
-if [ "$USE_GLOBAL_PATH" = true ]; then
-  INSTALL_PATH="${SKILLS_INSTALL_PATH:-$GLOBAL_INSTALL_PATH}"
-elif [ "$USE_CODEX_PATH" = true ]; then
-  INSTALL_PATH="${SKILLS_INSTALL_PATH:-$CODEX_INSTALL_PATH}"
-elif [ "$USE_CODEX_REPO_PATH" = true ]; then
-  INSTALL_PATH="${SKILLS_INSTALL_PATH:-$CODEX_REPO_INSTALL_PATH}"
-elif [ "$USE_KIRO_PATH" = true ]; then
-  INSTALL_PATH="${SKILLS_INSTALL_PATH:-$KIRO_INSTALL_PATH}"
-elif [ "$USE_KIRO_REPO_PATH" = true ]; then
-  INSTALL_PATH="${SKILLS_INSTALL_PATH:-$KIRO_REPO_INSTALL_PATH}"
-else
-  INSTALL_PATH="${SKILLS_INSTALL_PATH:-$DEFAULT_INSTALL_PATH}"
-fi
+case "$AGENT:$USE_GLOBAL_PATH" in
+claude:false) INSTALL_PATH="$CLAUDE_HERE_PATH" ;;
+claude:true) INSTALL_PATH="$CLAUDE_GLOBAL_PATH" ;;
+codex:false) INSTALL_PATH="$CODEX_HERE_PATH" ;;
+codex:true) INSTALL_PATH="$CODEX_GLOBAL_PATH" ;;
+kiro:false) INSTALL_PATH="$KIRO_HERE_PATH" ;;
+kiro:true) INSTALL_PATH="$KIRO_GLOBAL_PATH" ;;
+esac
+INSTALL_PATH="${SKILLS_INSTALL_PATH:-$INSTALL_PATH}"
 
 # Main installation
 print_info "Source: $SKILLS_SOURCE_DIR"

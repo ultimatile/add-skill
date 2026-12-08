@@ -35,32 +35,31 @@ add-skill ~/my-skills-repo --force --all
 
 ### Target Agents
 
-By default, skills install to `./.claude/skills` (Claude Code). Use flags to target other agents:
+The destination is picked by two independent choices. An agent flag picks the agent: `--codex`, `--kiro`, or Claude Code when neither is given. `--global` picks the scope: without it, every agent installs into the current directory; with it, into that agent's user-level directory.
 
-| Flag | Location | Scope |
-|------|----------|-------|
-| *(default)* | `./.claude/skills` | Claude Code (project) |
-| `--global` | `~/.claude/skills` | Claude Code (global) |
-| `--codex` | `~/.agents/skills` | Codex (global) |
-| `--codex-repo` | `./.agents/skills` | Codex (project) |
-| `--kiro` | `~/.kiro/skills` | Kiro (global) |
-| `--kiro-repo` | `./.kiro/skills` | Kiro (project) |
+| Agent | *(no scope flag)* | `--global` |
+|-------|-------------------|------------|
+| Claude Code *(no agent flag)* | `./.claude/skills` | `~/.claude/skills` |
+| `--codex` | `./.agents/skills` | `~/.agents/skills` |
+| `--kiro` | `./.kiro/skills` | `~/.kiro/skills` |
+
+`--codex` and `--kiro` cannot be given together; run once per agent.
 
 ```bash
 # Claude Code (global)
 add-skill ~/my-skills-repo --global --all
 
-# Codex (global)
+# Codex (project)
 add-skill ~/my-skills-repo --codex --all
 
-# Codex (project)
-add-skill ~/my-skills-repo --codex-repo --all
-
-# Kiro (global)
-add-skill ~/my-skills-repo --kiro --all
+# Codex (global)
+add-skill ~/my-skills-repo --codex --global --all
 
 # Kiro (project)
-add-skill ~/my-skills-repo --kiro-repo --all
+add-skill ~/my-skills-repo --kiro --all
+
+# Kiro (global)
+add-skill ~/my-skills-repo --kiro --global --all
 ```
 
 Codex searches project-level locations before global ones, but same-name skills are not merged or overridden — both can show up in the skill selector. For Kiro, project-level skills override global skills with the same name.
